@@ -1,0 +1,8 @@
+symbol,quantity,avg_cost,asset_class,currency
+AAPL,10,150.00,Equity,USD
+MSFT,8,280.00,Equity,USD
+SPY,20,420.00,ETF,USD
+QQQ,15,380.00,ETF,USD
+TLT,30,95.00,Bond,USD
+GLD,12,180.00,Commodity,USD
+BTC-USD,0.25,35000.00,Crypto,USD
