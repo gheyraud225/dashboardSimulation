@@ -144,12 +144,126 @@ with st.expander("Détail des positions", expanded=False):
     }), use_container_width=True)
 
 # --- Tabs ------------------------------------------------------------------
-tab_mc, tab_hist, tab_scen, tab_var = st.tabs([
+tab_proj, tab_mc, tab_hist, tab_scen, tab_var = st.tabs([
+    "📅 Projection DCA",
     "🎲 Monte Carlo",
     "📉 Stress historiques",
     "⚙️ Scénarios personnalisés",
     "📊 VaR / CVaR",
 ])
+
+# Projection DCA — déterministe, croissance composée
+with tab_proj:
+    st.markdown(
+        "Projection **linéaire** (croissance composée) — pas de simulation aléatoire. "
+        "Idéal pour visualiser ton plan d'investissement à long terme."
+    )
+
+    p1, p2, p3 = st.columns(3)
+    initial = p1.number_input("Capital initial", value=float(snapshot.market_value), step=1000.0, format="%.2f",
+                              help="Par défaut, la valeur actuelle de ton portefeuille.")
+    annual_return = p2.number_input("Rendement annuel (%)", value=round(ann_ret * 100, 2), step=0.25, format="%.2f",
+                                    help="Par défaut basé sur l'historique du portefeuille.")
+    inflation = p3.number_input("Inflation annuelle (%)", value=2.0, step=0.25, format="%.2f",
+                                help="Pour calculer la valeur réelle (pouvoir d'achat).")
+
+    p4, p5, p6 = st.columns(3)
+    contribution = p4.number_input("Versement périodique", value=0.0, step=100.0, format="%.2f",
+                                   help="Montant ajouté à chaque période (DCA).")
+    frequency = p5.selectbox("Fréquence du versement", ["Mensuelle", "Trimestrielle", "Annuelle"], index=0)
+    max_horizon = p6.slider("Horizon maximum (années)", 1, 50, 30)
+
+    horizons_view = st.multiselect(
+        "Horizons à afficher dans le tableau",
+        options=[1, 2, 3, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50],
+        default=[5, 10, 15, 20, 25, 30],
+    )
+
+    freq_per_year = {"Mensuelle": 12, "Trimestrielle": 4, "Annuelle": 1}[frequency]
+    r_period = (1 + annual_return / 100) ** (1 / freq_per_year) - 1
+
+    n_periods = max_horizon * freq_per_year
+    values = np.empty(n_periods + 1)
+    invested = np.empty(n_periods + 1)
+    values[0] = initial
+    invested[0] = initial
+    for i in range(1, n_periods + 1):
+        values[i] = values[i - 1] * (1 + r_period) + contribution
+        invested[i] = invested[i - 1] + contribution
+
+    years = np.arange(n_periods + 1) / freq_per_year
+    real_values = values / (1 + inflation / 100) ** years
+    gains = values - invested
+
+    # Tableau récap
+    rows = []
+    for yr in sorted(h for h in horizons_view if h <= max_horizon):
+        idx = yr * freq_per_year
+        rows.append({
+            "Horizon": f"{yr} ans",
+            "Capital total": values[idx],
+            "Total investi": invested[idx],
+            "Gains": gains[idx],
+            "Valeur réelle (inflation déduite)": real_values[idx],
+            "Rendement total": values[idx] / invested[idx] - 1,
+            "Multiple": values[idx] / initial if initial > 0 else float("nan"),
+        })
+
+    if rows:
+        df_proj = pd.DataFrame(rows)
+        st.dataframe(
+            df_proj.style.format({
+                "Capital total": "{:,.0f}",
+                "Total investi": "{:,.0f}",
+                "Gains": "{:,.0f}",
+                "Valeur réelle (inflation déduite)": "{:,.0f}",
+                "Rendement total": "{:.1%}",
+                "Multiple": "×{:.2f}",
+            }).background_gradient(subset=["Capital total"], cmap="Greens"),
+            use_container_width=True,
+        )
+
+    # KPIs sur l'horizon max
+    final_idx = n_periods
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric(f"Capital à {max_horizon} ans", f"{values[final_idx]:,.0f}")
+    k2.metric("Total investi", f"{invested[final_idx]:,.0f}")
+    k3.metric("Gains accumulés", f"{gains[final_idx]:,.0f}",
+              f"{gains[final_idx]/invested[final_idx]*100:.1f}%" if invested[final_idx] > 0 else "—")
+    k4.metric("Valeur réelle", f"{real_values[final_idx]:,.0f}",
+              help="Capital corrigé de l'inflation (pouvoir d'achat d'aujourd'hui).")
+
+    # Graphique : nominal vs investi vs réel
+    fig_proj = go.Figure()
+    fig_proj.add_trace(go.Scatter(x=years, y=values, mode="lines",
+        line=dict(color="#2ca02c", width=3), name="Capital nominal"))
+    fig_proj.add_trace(go.Scatter(x=years, y=invested, mode="lines",
+        line=dict(color="#1f77b4", width=2, dash="dash"), name="Total investi"))
+    fig_proj.add_trace(go.Scatter(x=years, y=real_values, mode="lines",
+        line=dict(color="#ff7f0e", width=2, dash="dot"), name="Valeur réelle"))
+    fig_proj.add_trace(go.Scatter(x=years, y=gains, mode="lines",
+        line=dict(color="rgba(44,160,44,0.4)", width=1), fill="tozeroy",
+        fillcolor="rgba(44,160,44,0.1)", name="Gains (zone)"))
+
+    title_bits = [f"{annual_return:.2f}%/an"]
+    if contribution > 0:
+        title_bits.append(f"{contribution:,.0f} {frequency.lower()}")
+    fig_proj.update_layout(
+        title=f"Projection sur {max_horizon} ans — " + ", ".join(title_bits),
+        xaxis_title="Années",
+        yaxis_title="Valeur",
+        height=500,
+        hovermode="x unified",
+    )
+    st.plotly_chart(fig_proj, use_container_width=True)
+
+    with st.expander("Détails de calcul"):
+        st.markdown(f"""
+- **Rendement par période** : {r_period*100:.4f}% ({frequency.lower()})
+- **Nombre de périodes** : {n_periods}
+- **Formule** : `V(t+1) = V(t) × (1 + r) + contribution`
+- **Valeur réelle** : `V(t) / (1 + inflation)^t`
+        """)
 
 # Monte Carlo
 with tab_mc:
@@ -185,133 +299,6 @@ with tab_mc:
         .update_layout(title="Distribution de la valeur finale", xaxis_title="Valeur portefeuille", yaxis_title="Fréquence", height=350),
         use_container_width=True,
     )
-
-    st.divider()
-    st.subheader("📅 Projection long terme")
-
-    lt_col1, lt_col2, lt_col3 = st.columns(3)
-    lt_horizons = lt_col1.multiselect(
-        "Horizons (années)",
-        options=[1, 2, 3, 5, 10, 15, 20, 25, 30],
-        default=[5, 10, 15, 20, 30],
-    )
-    lt_ann_ret = lt_col2.number_input(
-        "Rendement annuel moyen (%)",
-        value=round(ann_ret * 100, 2),
-        step=0.5,
-        format="%.2f",
-        help="Par défaut basé sur l'historique du portefeuille. Modifiable librement.",
-    )
-    lt_ann_vol = lt_col3.number_input(
-        "Volatilité annuelle (%)",
-        value=round(ann_vol * 100, 2),
-        step=0.5,
-        format="%.2f",
-    )
-    lt_contrib = lt_col1.number_input(
-        "Versement mensuel additionnel",
-        value=0,
-        step=100,
-        help="Montant ajouté chaque mois (dollar-cost averaging). 0 = aucun.",
-    )
-
-    if lt_horizons:
-        lt_horizons_sorted = sorted(lt_horizons)
-        mu_d = (1 + lt_ann_ret / 100) ** (1 / 252) - 1
-        sig_d = (lt_ann_vol / 100) / np.sqrt(252)
-        lt_n_paths = 5000
-        rng_lt = np.random.default_rng(int(seed))
-
-        # Longest horizon in business days
-        max_days = max(lt_horizons_sorted) * 252
-        daily_rets = rng_lt.normal(mu_d, sig_d, size=(max_days, lt_n_paths))
-        cum = np.cumprod(1 + daily_rets, axis=0)
-
-        # Add monthly contributions: every ~21 business days
-        if lt_contrib > 0:
-            contrib_paths = np.zeros((max_days + 1, lt_n_paths))
-            contrib_paths[0] = snapshot.market_value
-            for d in range(1, max_days + 1):
-                contrib_paths[d] = contrib_paths[d - 1] * (1 + daily_rets[d - 1])
-                if d % 21 == 0:
-                    contrib_paths[d] += lt_contrib
-            final_values = {
-                yr: contrib_paths[yr * 252] for yr in lt_horizons_sorted
-            }
-        else:
-            final_values = {
-                yr: snapshot.market_value * cum[yr * 252 - 1] for yr in lt_horizons_sorted
-            }
-
-        rows_lt = []
-        for yr in lt_horizons_sorted:
-            vals = final_values[yr]
-            p10, p25, p50, p75, p90 = np.percentile(vals, [10, 25, 50, 75, 90])
-            avg = float(vals.mean())
-            total_invested = snapshot.market_value + lt_contrib * 12 * yr
-            rows_lt.append({
-                "Horizon": f"{yr} ans",
-                "Valeur moyenne": avg,
-                "10e %ile (pessimiste)": p10,
-                "25e %ile": p25,
-                "Médiane": p50,
-                "75e %ile": p75,
-                "90e %ile (optimiste)": p90,
-                "Rendement moyen total": (avg / snapshot.market_value - 1) if lt_contrib == 0 else (avg / total_invested - 1),
-                "Prob. perte": float((vals < snapshot.market_value).mean()),
-            })
-
-        df_lt = pd.DataFrame(rows_lt)
-
-        st.dataframe(
-            df_lt.style.format({
-                "Valeur moyenne": "{:,.0f}",
-                "10e %ile (pessimiste)": "{:,.0f}",
-                "25e %ile": "{:,.0f}",
-                "Médiane": "{:,.0f}",
-                "75e %ile": "{:,.0f}",
-                "90e %ile (optimiste)": "{:,.0f}",
-                "Rendement moyen total": "{:.1%}",
-                "Prob. perte": "{:.1%}",
-            }).background_gradient(subset=["Médiane"], cmap="RdYlGn"),
-            use_container_width=True,
-        )
-
-        # Fan chart
-        fig_lt = go.Figure()
-        yr_labels = [r["Horizon"] for r in rows_lt]
-        p10_vals = [r["10e %ile (pessimiste)"] for r in rows_lt]
-        p25_vals = [r["25e %ile"] for r in rows_lt]
-        p50_vals = [r["Médiane"] for r in rows_lt]
-        p75_vals = [r["75e %ile"] for r in rows_lt]
-        p90_vals = [r["90e %ile (optimiste)"] for r in rows_lt]
-        avg_vals = [r["Valeur moyenne"] for r in rows_lt]
-
-        fig_lt.add_trace(go.Scatter(
-            x=yr_labels + yr_labels[::-1], y=p90_vals + p10_vals[::-1],
-            fill="toself", fillcolor="rgba(70,130,180,0.10)", line=dict(width=0),
-            name="10e–90e %ile", showlegend=True,
-        ))
-        fig_lt.add_trace(go.Scatter(
-            x=yr_labels + yr_labels[::-1], y=p75_vals + p25_vals[::-1],
-            fill="toself", fillcolor="rgba(70,130,180,0.20)", line=dict(width=0),
-            name="25e–75e %ile", showlegend=True,
-        ))
-        fig_lt.add_trace(go.Scatter(x=yr_labels, y=p50_vals, mode="lines+markers",
-            line=dict(color="orange", width=2), marker=dict(size=8), name="Médiane"))
-        fig_lt.add_trace(go.Scatter(x=yr_labels, y=avg_vals, mode="lines+markers",
-            line=dict(color="steelblue", width=2, dash="dot"), marker=dict(size=6), name="Moyenne"))
-        fig_lt.add_hline(y=snapshot.market_value, line_dash="dash", line_color="grey",
-                         annotation_text="Valeur actuelle")
-
-        fig_lt.update_layout(
-            title=f"Projection long terme — μ={lt_ann_ret:.1f}%/an, σ={lt_ann_vol:.1f}%/an"
-                  + (f", +{lt_contrib:,}/mois" if lt_contrib > 0 else ""),
-            xaxis_title="Horizon",
-            yaxis_title="Valeur portefeuille",
-            height=450,
-        )
-        st.plotly_chart(fig_lt, use_container_width=True)
 
 # Stress historiques
 with tab_hist:
