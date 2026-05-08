@@ -1,7 +1,8 @@
 services:
   dashboard:
     build: .
-    image: market-dashboard
+    image: market-dashboard:latest
+    pull_policy: build
     container_name: market-dashboard
     restart: unless-stopped
     ports:
