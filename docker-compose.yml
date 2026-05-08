@@ -10,5 +10,5 @@ services:
       # Portfolio JSON persiste sur le Pi, pas dans l'image
       - ./data:/app/data
     environment:
-      - TZ=America/Toronto
+      - TZ=Europe/Zurich
     network_mode: host   # Permet à ib_insync d'atteindre IB Gateway en localhost
